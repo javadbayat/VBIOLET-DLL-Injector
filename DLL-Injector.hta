@@ -1,0 +1,318 @@
+<html xmlns:Office>
+<head>
+    <title>Simple DLL Injector</title>
+    <hta:application id="app" applicationname="DLL Injector" version="1.0" windowstate="maximize" />
+    
+    <meta name="author" content="Javad Bayat">
+    <meta http-equiv="content-type" content="text/html; charset = UTF-8">
+    <meta http-equiv="MSThemeCompatible" content="Yes">
+    
+    <?import namespace="Office" implementation="VBIOLET.htc" ?>
+    
+    <script language="JScript">
+        var fso = new ActiveXObject("Scripting.FileSystemObject");
+        var services = GetObject("winmgmts:");
+        
+        onload = function () {
+            btnBrowse.onclick = function () {
+                event.cancelBubble = true;
+                
+                var moduleName = objDialogHelper.openfiledlgex("", "", "DLL Files (*.dll; *.ocx)|*.dll;*.ocx|All Files|*.*|", 0, "Select a DLL File");
+                if (!moduleName)
+                    return;
+                
+                moduleName = moduleName.substr(0, moduleName.indexOf("\0"));
+                txtModuleName.value = moduleName;
+            };
+            
+            txtModuleName.onclick = function () {
+                event.cancelBubble = true;
+            };
+            
+            aRefresh.onclick = function () {
+                event.cancelBubble = true;
+                event.returnValue = false;
+                
+                clearProcessTable();
+                listProcesses();
+            };
+            
+            btnInject.onclick = inject;
+            
+            tblProcesses.exp_selectedItem = null;
+            document.attachEvent("onclick", deselectProcess);
+            
+            listProcesses();
+            
+            (onresize = adjustLayout)();
+        };
+        
+        document.onselectstart = document.oncontextmenu = function () {
+            var srcElem = event.srcElement;
+            
+            if ((srcElem.tagName.toLowerCase() == "input") && (srcElem.type.toLowerCase() == "text"))
+                return true;
+            
+            if (srcElem.tagName.toLowerCase() == "textarea")
+                return true;
+            
+            return false;
+        };
+        
+        function adjustLayout() {
+            var w = document.body.clientWidth;
+            var h = document.body.clientHeight;
+            
+            var label = div1.children[0];
+            try {
+                txtModuleName.style.width = w - label.offsetWidth - btnBrowse.offsetWidth - 50;
+                divProcessesContainer.style.height = h - div1.offsetHeight - btnInject.parentNode.offsetHeight - divOutput.offsetHeight - 50;
+            }
+            catch (err) { }
+        }
+        
+        function listProcesses() {
+            var col = services.ExecQuery("Select * From Win32_Process");
+            for (var e = new Enumerator(col); !e.atEnd(); e.moveNext()) {
+                var process = e.item();
+                
+                var row = tblProcesses.insertRow();
+                row.onclick = selectProcess;
+                
+                row.insertCell().innerText = process.ProcessID;
+                
+                var cell = row.insertCell();
+                cell.innerText = process.Name;
+                cell.title = process.ExecutablePath;
+            }
+        }
+        
+        function clearProcessTable() {
+            deselectProcess();
+            
+            while (tblProcesses.rows.length > 1)
+                tblProcesses.deleteRow();
+        }
+        
+        function selectProcess() {
+            event.cancelBubble = true;
+            
+            if (tblProcesses.exp_selectedItem)
+                tblProcesses.exp_selectedItem.bgColor = "";
+
+            tblProcesses.exp_selectedItem = this;
+            tblProcesses.exp_selectedItem.bgColor = "cyan";
+        }
+        
+        function deselectProcess() {
+            if (!tblProcesses.exp_selectedItem)
+                return;
+
+            tblProcesses.exp_selectedItem.bgColor = "";
+            tblProcesses.exp_selectedItem = null;
+        }
+        
+        function inject() {
+            event.cancelBubble = true;
+            
+            var moduleName = txtModuleName.value;
+            if (!fso.FileExists(moduleName)) {
+                alert("Invalid DLL file name.");
+                txtModuleName.focus();
+                return;
+            }
+            
+            var processID = NaN;
+            var processEntry = tblProcesses.exp_selectedItem;
+            if (processEntry)
+                processID = Number(processEntry.cells[0].innerText);
+            if (isNaN(processID)) {
+                alert("Please select a process from the list.");
+                tblProcesses.focus();
+                return;
+            }
+            
+            var result = VB.Core.Run("InjectDLL", moduleName, processID);
+            
+            var s = result.charAt(0);
+            var p = result.slice(1);
+            if (s == "+") {
+                while (p.length < 8)
+                    p = "0" + p;
+                
+                divOutput.innerText = "DLL injection was successful.\nDLL Base Address: 0x" + p;
+            }
+            else if (s == "-")
+                divOutput.innerText = "DLL injection failed with error code " + p;
+        }
+    </script>
+    
+    <style type="text/css">
+        body {
+            font-family: verdana;
+        }
+        
+        #btnInject {
+            margin-top: 5px;
+            color: red;
+            zoom: 150%;
+        }
+        
+        #divOutput {
+            margin: 5px;
+            padding: 7px;
+            border: 3px solid green;
+            background-color: InfoBackground;
+            color: InfoText;
+            width: 100%;
+            height: 160px;
+            overflow: auto;
+        }
+        
+        #processTableCaption {
+            margin-top: 10px;
+            font-size: large;
+        }
+        
+        #divProcessesContainer {
+            margin-top: 6px;
+            padding: 0;
+            width: 100%;
+            border: 1px solid black;
+            background-color: ThreeDFace;
+            overflow: auto;
+        }
+
+        #tblProcesses {
+            border-collapse: collapse;
+        }
+
+        #tblProcesses th, td {
+            text-align: center;
+            vertical-align: middle;
+        }
+
+        a {
+            text-decoration: none;
+            color: blue;
+        }
+
+        a:hover {
+            text-decoration: underline;
+            color: red;
+        }
+    </style>
+    
+    <Office:VisualBasic id="VB">
+        Public Declare Function GetLastError Lib "kernel32.dll" () As Long
+        Public Declare Function OpenProcess Lib "kernel32.dll" (ByVal dwDesiredAccess As Long, ByVal bInheritHandle As Long, ByVal dwProcessId As Long) As Long
+        Public Declare Function CloseHandle Lib "kernel32.dll" (ByVal hObject As Long) As Long
+        Public Declare Function VirtualAllocEx Lib "kernel32.dll" (ByVal hProcess As Long, ByVal lpAddress As Long, ByRef dwSize As Long, ByVal flAllocationType As Long, ByVal flProtect As Long) As Long
+        Public Declare Function VirtualFreeEx Lib "kernel32.dll" (ByVal hProcess As Long, ByVal lpAddress As Long, ByRef dwSize As Long, ByVal dwFreeType As Long) As Long
+        Public Declare Function WriteProcessMemory Lib "kernel32.dll" (ByVal hProcess As Long, ByVal lpBaseAddress As Long, ByVal lpBuffer As String, ByVal nSize As Long, ByRef lpNumberOfBytesWritten As Long) As Long
+        Public Declare Function GetModuleHandle Lib "kernel32.dll" Alias "GetModuleHandleA" (ByVal lpModuleName As String) As Long
+        Public Declare Function GetProcAddress Lib "kernel32.dll" (ByVal hModule As Long, ByVal lpProcName As String) As Long
+        Public Declare Function CreateRemoteThread Lib "kernel32.dll" (ByVal hProcess As Long, ByVal lpThreadAttributes As Long, ByVal dwStackSize As Long, ByVal lpStartAddress As Long, ByVal lpParameter As Long, ByVal dwCreationFlags As Long, ByVal lpThreadId As Long) As Long
+        Public Declare Function WaitForSingleObject Lib "kernel32.dll" (ByVal hHandle As Long, ByVal dwMilliseconds As Long) As Long
+        Public Declare Function GetExitCodeThread Lib "kernel32.dll" (ByVal hThread As Long, ByRef lpExitCode As Long) As Long
+
+        Public Const INFINITE As Long = &HFFFFFFFF&
+
+        Public Const MEM_COMMIT As Long = &H1000
+        Public Const MEM_RESERVE As Long = &H2000
+        Public Const MEM_RELEASE As Long = &H8000
+
+        Public Const PAGE_READWRITE As Long = &H4
+
+        Public Const PROCESS_CREATE_THREAD As Long = &H43A
+
+        Public Function InjectDLL(ByVal ModuleName As String, ByVal ProcessID As Long) As String
+            Dim LastError As Long
+            Dim Result As Long
+            Dim hProcess As Long
+            Dim cbModuleName As Long
+            Dim pRemoteBuffer As Long
+            Dim nBytesWritten As Long
+            Dim hKernel As Long
+            Dim pfnLoadLibrary As Long
+            Dim hRemoteThread As Long
+            Dim exitCode As Long
+            
+            hProcess = OpenProcess(PROCESS_CREATE_THREAD, 0, ProcessID)
+            If hProcess <> 0 Then
+                cbModuleName = Len(ModuleName) + 1
+                pRemoteBuffer = VirtualAllocEx(hProcess, 0, cbModuleName, MEM_COMMIT, PAGE_READWRITE)
+                If pRemoteBuffer <> 0 Then
+                    Result = WriteProcessMemory(hProcess, pRemoteBuffer, ModuleName, cbModuleName, nBytesWritten)
+                    If Result <> 0 Then
+                        hKernel = GetModuleHandle("kernel32.dll")
+                        If hKernel <> 0 Then
+                            pfnLoadLibrary = GetProcAddress(hKernel, "LoadLibraryA")
+                            If pfnLoadLibrary <> 0 Then
+                                hRemoteThread = CreateRemoteThread(hProcess, 0, 0, pfnLoadLibrary, pRemoteBuffer, 0, 0)
+                                If hRemoteThread <> 0 Then
+                                    Result = WaitForSingleObject(hRemoteThread, INFINITE)
+                                    If Result = 0 Then
+                                        Result = GetExitCodeThread(hRemoteThread, exitCode)
+                                        If Result <> 0 Then
+                                            InjectDLL = "+" & Hex(exitCode)
+                                            Exit Function
+                                        Else
+                                            LastError = GetLastError()
+                                        End If
+                                    Else
+                                        LastError = GetLastError()
+                                    End If
+                                    
+                                    CloseHandle hRemoteThread
+                                Else
+                                    LastError = GetLastError()
+                                End If
+                            Else
+                                LastError = GetLastError()
+                            End If
+                        Else
+                            LastError = GetLastError()
+                        End If
+                    Else
+                        LastError = GetLastError()
+                    End If
+                    
+                    VirtualFreeEx hProcess, pRemoteBuffer, 0, MEM_RELEASE
+                Else
+                    LastError = GetLastError()
+                End If
+                
+                CloseHandle hProcess
+            Else
+                LastError = GetLastError()
+            End If
+            
+            InjectDLL = "-" & CStr(LastError)
+        End Function
+    </Office:VisualBasic>
+</head>
+<body scroll="auto">
+    <div id="div1">
+        <label for="txtModuleName">DLL File Name:</label>
+        <input type="text" id="txtModuleName">
+        <button id="btnBrowse">Browse...</button>
+        <center id="processTableCaption">List of Processes (<a id="aRefresh" href="#">Refresh</a>)</center>
+    </div>
+    
+    <div id="divProcessesContainer">
+        <table id="tblProcesses" width="100%" border="1" bordercolor="black" cellpadding="5">
+            <tr>
+                <th>PID</th>
+                <th>Image Name</th>
+            </tr>
+        </table>
+    </div>
+    
+    <center><button id="btnInject">Inject</button></center>
+    
+    <div id="divOutput"></div>
+    
+    <object id="objDialogHelper" classid="CLSID:3050f4e1-98b5-11cf-bb82-00aa00bdce0b" height="0" width="0"></object>
+</body>
+</html>
