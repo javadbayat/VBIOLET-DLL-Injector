@@ -1,0 +1,61 @@
+<public:component tagName="VisualBasic" literalContent=true>
+    <public:property name="Core" get="get_Core" />
+    
+    <public:attach event="oncontentready" for="element" onevent="initialize()" />
+    <public:attach event="onunload" for="window" onevent="terminate()" />
+</public:component>
+<script language="jscript">
+    var fso = new ActiveXObject("Scripting.FileSystemObject");
+    var wshShell = new ActiveXObject("WScript.Shell");
+    var sharedProc = false, VBIOLET = null, module = null, killer = null;
+    
+    function initialize() {
+        var rootElem = element.document.documentElement;
+        if (rootElem.VBIOLET)
+            VBIOLET = rootElem.VBIOLET;
+        else {
+            sharedProc = true;
+            VBIOLET = rootElem.VBIOLET = new Object;
+            
+            wshShell.CurrentDirectory = fso.GetParentFolderName(location.pathname);
+            
+            var programPath = wshShell.RegRead("HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\powerpnt.exe\\");
+            var programVersion = fso.GetFileVersion(programPath).split(".");
+            if (programVersion.length < 2)
+                throw new Error("Unable to detect the version of PowerPoint currently installed on the computer.");
+            
+            programVersion = programVersion[0] + "." + programVersion[1];
+            regEntry = "HKCU\\Software\\Microsoft\\Office\\" + programVersion + "\\PowerPoint\\Security\\AccessVBOM";
+            oldState = wshShell.RegRead(regEntry);
+            wshShell.RegWrite(regEntry, 1, "REG_DWORD");
+            
+            VBIOLET.Core = new ActiveXObject("PowerPoint.Application");
+            VBIOLET.Project = VBIOLET.Core.Presentations.Add(0).VBProject;
+            
+            killer = VBIOLET.Project.VBComponents.Add(1).CodeModule;
+            killer.AddFromString('Public Declare Function GetCurrentProcess Lib "kernel32.dll" () As Long\nPublic Declare Function TerminateProcess Lib "kernel32.dll" (ByVal hProcess As Long, ByVal uExitCode As Long) As Long\nPublic Sub ForceExit()\nTerminateProcess GetCurrentProcess(), 0\nEnd Sub\n');
+        }
+        
+        module = VBIOLET.Project.VBComponents.Add(1).CodeModule;
+        if (element.src)
+            module.AddFromFile(fso.GetAbsolutePathName(element.src));
+        else
+            module.AddFromString(element.innerHTML);
+    }
+    
+    function get_Core() {
+        return VBIOLET ? VBIOLET.Core : null;
+    }
+    
+    function terminate() {
+        if (sharedProc) {
+            try {
+                VBIOLET.Core.Run("ForceExit");
+            }
+            catch (err) { }
+            
+            wshShell.RegWrite(regEntry, oldState, "REG_DWORD");
+        }
+    }
+</script>
+<body></body>
